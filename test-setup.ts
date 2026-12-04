@@ -1,6 +1,12 @@
-import '@testing-library/jest-dom'
+import '@testing-library/jest-dom/vitest'
+import type { TestingLibraryMatchers } from '@testing-library/jest-dom/matchers'
 import React from 'react'
 import { vi } from 'vitest'
+
+declare module 'vitest' {
+  // eslint-disable-next-line @typescript-eslint/no-empty-object-type -- Vitest reads these matchers through interface merging.
+  interface Matchers<R, T> extends TestingLibraryMatchers<T, R> {}
+}
 
 // Make vi available globally
 ;(globalThis as typeof globalThis & { vi: typeof vi }).vi = vi
