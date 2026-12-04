@@ -97,7 +97,7 @@
     "@types/react": "^19",
     "@types/react-dom": "^19",
     "@vitejs/plugin-react": "^4.7.0",
-    "@vitest/coverage-v8": "^4.1.11",
+    "@vitest/coverage-v8": "^5.0.0",
     "dotenv": "^17.2.1",
     "eslint": "^9",
     "eslint-config-next": "^15.5.23",
@@ -113,9 +113,9 @@
     "tailwindcss": "^4",
     "tsx": "^4.20.3",
     "typescript": "^5",
-    "vitest": "^4.1.11"
+    "vitest": "^5.0.0"
   },
   "volta": {
-    "node": "25.2.1"
+    "node": "26.14.0"
   }
 }
