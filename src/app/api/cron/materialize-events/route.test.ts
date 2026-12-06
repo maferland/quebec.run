@@ -1,12 +1,15 @@
-import { describe, it, expect, beforeEach } from 'vitest'
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { POST } from './route'
 import { prisma } from '@/lib/prisma'
 import { cleanDatabase } from '@/lib/test-seed'
 
 describe('POST /api/cron/materialize-events', () => {
   beforeEach(async () => {
+    vi.stubEnv('CRON_SECRET', 'isolated-integration-secret')
     await cleanDatabase()
   })
+
+  afterEach(() => vi.unstubAllEnvs())
 
   it('materializes events for active recurring patterns', async () => {
     const user = await prisma.user.create({
@@ -35,7 +38,12 @@ describe('POST /api/cron/materialize-events', () => {
       },
     })
 
-    const response = await POST()
+    const response = await POST(
+      new Request('http://localhost/api/cron/materialize-events', {
+        method: 'POST',
+        headers: { authorization: 'Bearer isolated-integration-secret' },
+      })
+    )
     const json = await response.json()
 
     expect(response.status).toBe(200)
@@ -74,7 +82,12 @@ describe('POST /api/cron/materialize-events', () => {
       },
     })
 
-    const response = await POST()
+    const response = await POST(
+      new Request('http://localhost/api/cron/materialize-events', {
+        method: 'POST',
+        headers: { authorization: 'Bearer isolated-integration-secret' },
+      })
+    )
     const json = await response.json()
 
     expect(response.status).toBe(200) // Still 200, but with errors

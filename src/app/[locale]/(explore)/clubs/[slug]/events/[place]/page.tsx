@@ -10,6 +10,12 @@ import { describePattern } from '@/lib/utils/rrule-builder'
 export const revalidate = 86400
 export const dynamicParams = true
 
+// Generate new URLs on their first request, then reuse the full route cache.
+// Returning [] keeps runtime fallback enabled for events created after builds.
+export function generateStaticParams() {
+  return []
+}
+
 type Props = {
   params: Promise<{ locale: string; slug: string; place: string }>
 }
@@ -26,9 +32,7 @@ function schedules(place: PlacePage, locale: Locale): string[] {
 
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const { locale, slug, place: placeSlug } = await params
-  const place = await getPlacePage({ clubSlug: slug, placeSlug }).catch(
-    () => null
-  )
+  const place = await getPlacePage({ clubSlug: slug, placeSlug })
   const t = await getTranslations({ locale, namespace: 'metadata.place' })
   const path = placePath(slug, placeSlug)
 

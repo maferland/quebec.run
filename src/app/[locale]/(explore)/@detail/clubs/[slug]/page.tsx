@@ -7,11 +7,17 @@ import { getClubDetailBySlug } from '@/lib/services/clubs'
 export const revalidate = 86400
 export const dynamicParams = true
 
+// Generate new URLs on their first request, then reuse the full route cache.
+// Returning [] keeps runtime fallback enabled for events created after builds.
+export function generateStaticParams() {
+  return []
+}
+
 type Props = { params: Promise<{ locale: string; slug: string }> }
 
 export default async function ClubDetailSlot({ params }: Props) {
   const { locale, slug } = await params
-  const club = await getClubDetailBySlug(slug, locale).catch(() => null)
+  const club = await getClubDetailBySlug(slug, locale)
   if (!club) notFound()
 
   return <ClubDetailPanel club={toClubDetail(club)} />

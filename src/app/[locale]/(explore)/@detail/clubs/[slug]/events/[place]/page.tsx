@@ -7,15 +7,19 @@ import { getPlacePage } from '@/lib/services/recurring-events'
 export const revalidate = 86400
 export const dynamicParams = true
 
+// Generate new URLs on their first request, then reuse the full route cache.
+// Returning [] keeps runtime fallback enabled for events created after builds.
+export function generateStaticParams() {
+  return []
+}
+
 type Props = {
   params: Promise<{ locale: string; slug: string; place: string }>
 }
 
 export default async function PlaceDetailSlot({ params }: Props) {
   const { locale, slug, place: placeSlug } = await params
-  const place = await getPlacePage({ clubSlug: slug, placeSlug }).catch(
-    () => null
-  )
+  const place = await getPlacePage({ clubSlug: slug, placeSlug })
   if (!place) notFound()
   if (place.primarySlug !== placeSlug) {
     permanentRedirect(`/${locale}/clubs/${slug}/events/${place.primarySlug}`)

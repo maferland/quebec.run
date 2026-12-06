@@ -3,10 +3,12 @@ import {
   Suspense,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
 } from 'react'
+import { useSearchParams } from 'next/navigation'
 import { useTranslations } from 'next-intl'
 import { MapView } from './map-view'
 import { useTheme } from './theme-provider'
@@ -32,6 +34,7 @@ import {
 } from './use-explore-layout'
 import { useExploreSearch } from './use-explore-search'
 import { useAutoScrollToNextRun } from './use-auto-scroll'
+import { getTorontoDayBounds } from '@/lib/utils/run-time'
 import type { ExploreRun } from '@/lib/services/events'
 import type { ExploreClub } from '@/lib/services/clubs'
 import {
@@ -56,13 +59,23 @@ const ROOT_STYLE: React.CSSProperties = {
 }
 
 export type InitialExploreData = {
-  day: number
-  weekCounts?: WeekCount[]
-  runs?: ExploreRun[]
+  anchor: string
+  weekCounts: WeekCount[]
+  runs: ExploreRun[]
   clubs?: ExploreClub[]
 }
 
-// useSearchParams needs a Suspense boundary above it.
+// Only URL synchronization needs the client-only search params boundary. Keep
+// the catalogue outside it so static pages contain crawlable cards.
+function SearchParamsSync({ onChange }: { onChange: (query: string) => void }) {
+  const params = useSearchParams()
+  const query = params.toString()
+  // Apply URL state before hydrated controls become clickable, including after
+  // locale navigation. Otherwise an early locale click can drop its filters.
+  useLayoutEffect(() => onChange(query), [query, onChange])
+  return null
+}
+
 export function ExploreShell({
   initialData,
   serverDetail,
@@ -70,35 +83,62 @@ export function ExploreShell({
   initialData?: InitialExploreData
   serverDetail?: React.ReactNode
 }) {
+  const [query, setQuery] = useState('')
+  // The tiny Suspense boundary can hydrate after the rest of the shell. Read
+  // the initial browser URL here too, before the language links become active.
+  useLayoutEffect(() => {
+    setQuery(window.location.search.slice(1))
+  }, [])
+  const searchParams = useMemo(() => new URLSearchParams(query), [query])
   return (
-    <Suspense>
+    <>
+      <Suspense fallback={null}>
+        <SearchParamsSync onChange={setQuery} />
+      </Suspense>
       <ExploreShellInner
         initialData={initialData}
         serverDetail={serverDetail}
+        searchParams={searchParams}
       />
-    </Suspense>
+    </>
   )
 }
 
 function ExploreShellInner({
   initialData,
   serverDetail,
+  searchParams,
 }: {
   initialData?: InitialExploreData
   serverDetail?: React.ReactNode
+  searchParams: URLSearchParams
 }) {
   const { theme, setTheme } = useTheme()
   const t = useTranslations('explore')
   const [previewRunId, setPreviewRunId] = useState<string | null>(null)
   const clearPreview = useCallback(() => setPreviewRunId(null), [])
-  const routing = useExploreRouting({ onNavigate: clearPreview })
+  const routing = useExploreRouting({ onNavigate: clearPreview, searchParams })
   const { locale, mode, day, filters } = routing
+  const [dayAnchor, setDayAnchor] = useState<string | null>(null)
+
+  useEffect(() => {
+    const updateDay = () =>
+      setDayAnchor(getTorontoDayBounds(0).start.toISOString())
+    updateDay()
+    const interval = window.setInterval(updateDay, 60_000)
+    return () => window.clearInterval(interval)
+  }, [])
 
   // ── Data ────────────────────────────────────────────────────────────────────
-  const { data: weekCounts = [] } = useWeekCounts(initialData?.weekCounts)
+  const snapshotIsCurrent = !dayAnchor || initialData?.anchor === dayAnchor
+  const { data: weekCounts = [] } = useWeekCounts(
+    dayAnchor,
+    snapshotIsCurrent ? initialData?.weekCounts : undefined
+  )
   const { data: runs = [], isFetching: fetchingRuns } = useExploreRuns({
     day,
-    initialData: initialData?.day === day ? initialData.runs : undefined,
+    anchor: dayAnchor,
+    initialData: snapshotIsCurrent && day === 0 ? initialData?.runs : undefined,
   })
   const { data: clubs = [], isFetching: fetchingClubs } = useExploreClubs(
     initialData?.clubs
@@ -106,7 +146,8 @@ function ExploreShellInner({
   const { data: selectedRun } = useRunDetail(routing.selectedRunId)
   const { prefetchRun, prefetchClub } = useDetailPrefetch(locale)
 
-  const loadingRuns = fetchingRuns && runs.length === 0
+  const loadingRuns =
+    (!dayAnchor && runs.length === 0) || (fetchingRuns && runs.length === 0)
   const loadingClubs = fetchingClubs && clubs.length === 0
 
   // ── Layout ──────────────────────────────────────────────────────────────────
@@ -172,17 +213,15 @@ function ExploreShellInner({
   const preloadRun = useCallback(
     (id: string) => {
       prefetchRun(id)
-      routing.prefetchRoute(`/run/${encodeURIComponent(id)}`)
     },
-    [prefetchRun, routing]
+    [prefetchRun]
   )
 
   const preloadClub = useCallback(
     (slug: string) => {
       prefetchClub(slug)
-      routing.prefetchRoute(`/clubs/${encodeURIComponent(slug)}`)
     },
-    [prefetchClub, routing]
+    [prefetchClub]
   )
 
   // ── Derived ─────────────────────────────────────────────────────────────────
@@ -198,15 +237,19 @@ function ExploreShellInner({
     selectedClubSlug: routing.selectedClubSlug,
   })
 
+  const displayAnchor = dayAnchor ?? initialData?.anchor ?? null
   const week = useMemo(
     () =>
-      buildWeekDays({
-        counts: weekCounts,
-        locale,
-        todayLabel: t('tonight'),
-        tomorrowLabel: t('tomorrow'),
-      }),
-    [weekCounts, locale, t]
+      displayAnchor
+        ? buildWeekDays({
+            counts: weekCounts,
+            locale,
+            todayLabel: t('tonight'),
+            tomorrowLabel: t('tomorrow'),
+            now: new Date(displayAnchor),
+          })
+        : [],
+    [displayAnchor, weekCounts, locale, t]
   )
 
   const selectedId =
@@ -275,27 +318,53 @@ function ExploreShellInner({
   )
 
   const list = (
-    <RunList
-      runs={collections.filteredRuns}
-      clubs={collections.filteredClubs}
-      mode={mode}
-      selId={selectedId}
-      onSelect={setPreviewRunId}
-      onOpenRun={openRunDetail}
-      onOpenClub={openClubDetail}
-      loading={mode === 'clubs' ? loadingClubs : loadingRuns}
-      refreshing={mode === 'runs' && fetchingRuns && runs.length > 0}
-      day={day}
-      week={week}
-      setDay={routing.setDay}
-      nowMin={nowMin}
-      hasActiveFilters={activeFilterCount > 0}
-      hasSearchQuery={collections.hasSearchQuery}
-      onClearFilters={routing.clearFilters}
-      allRuns={runs}
-      onPreloadRun={preloadRun}
-      onPreloadClub={preloadClub}
-    />
+    <>
+      {!routing.currentDetail && (
+        <header style={{ marginBottom: 16 }}>
+          <h1
+            style={{
+              margin: '0 0 6px',
+              fontSize: 22,
+              fontWeight: 700,
+              lineHeight: 1.2,
+            }}
+          >
+            {t(mode === 'clubs' ? 'clubs_heading' : 'runs_heading')}
+          </h1>
+          <p
+            style={{
+              margin: 0,
+              fontSize: 13.5,
+              lineHeight: 1.5,
+              color: 'var(--dim)',
+            }}
+          >
+            {t('directory_description')}
+          </p>
+        </header>
+      )}
+      <RunList
+        runs={collections.filteredRuns}
+        clubs={collections.filteredClubs}
+        mode={mode}
+        selId={selectedId}
+        onSelect={setPreviewRunId}
+        onOpenRun={openRunDetail}
+        onOpenClub={openClubDetail}
+        loading={mode === 'clubs' ? loadingClubs : loadingRuns}
+        refreshing={mode === 'runs' && fetchingRuns && runs.length > 0}
+        day={day}
+        week={week}
+        setDay={routing.setDay}
+        nowMin={nowMin}
+        hasActiveFilters={activeFilterCount > 0}
+        hasSearchQuery={collections.hasSearchQuery}
+        onClearFilters={routing.clearFilters}
+        allRuns={runs}
+        onPreloadRun={preloadRun}
+        onPreloadClub={preloadClub}
+      />
+    </>
   )
 
   // No upcoming run left today, and the list is not empty.

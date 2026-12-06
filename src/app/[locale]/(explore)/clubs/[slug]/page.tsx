@@ -13,11 +13,17 @@ import { notFound } from 'next/navigation'
 export const revalidate = 86400
 export const dynamicParams = true
 
+// Generate new URLs on their first request, then reuse the full route cache.
+// Returning [] keeps runtime fallback enabled for events created after builds.
+export function generateStaticParams() {
+  return []
+}
+
 type Props = { params: Promise<{ locale: string; slug: string }> }
 
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const { locale, slug } = await params
-  const club = await getClubBySlug({ slug }).catch(() => null)
+  const club = await getClubBySlug({ slug })
   const t = await getTranslations({ locale, namespace: 'metadata.clubDetail' })
 
   return buildPageMetadata({
@@ -36,7 +42,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
 
 export default async function ClubPage({ params }: Props) {
   const { locale, slug } = await params
-  const club = await getClubBySlug({ slug }).catch(() => null)
+  const club = await getClubBySlug({ slug })
   if (!club) notFound()
   const tEvents = await getTranslations('events')
 

@@ -1,10 +1,12 @@
 import { ExploreShell } from '@/components/explore/explore-shell'
-import { getClubsForExplore } from '@/lib/services/clubs'
-import { getEventsForDay, getWeekEventCounts } from '@/lib/services/events'
 import { ExploreProviders } from '@/app/providers'
+import { getClubsForExplore } from '@/lib/services/clubs'
+import { getExploreSnapshot } from '@/lib/services/events'
 
-// Next.js requires a literal here; keep in sync with PUBLIC_PAGE_REVALIDATE_SECONDS in public-cache.ts.
-export const revalidate = 86400
+// Keep the client shell in the shared layout so maps and detail transitions
+// survive navigation. Date-dependent pages set their own refresh interval;
+// stable data remains cached until its dependency tags are invalidated.
+export const revalidate = false
 
 export default async function ExploreLayout({
   children,
@@ -13,10 +15,9 @@ export default async function ExploreLayout({
   children: React.ReactNode
   detail: React.ReactNode
 }) {
-  const [weekCounts, runs, clubs] = await Promise.all([
-    getWeekEventCounts().catch(() => undefined),
-    getEventsForDay(0).catch(() => undefined),
-    getClubsForExplore().catch(() => undefined),
+  const [snapshot, clubs] = await Promise.all([
+    getExploreSnapshot(),
+    getClubsForExplore(),
   ])
 
   return (
@@ -37,7 +38,7 @@ export default async function ExploreLayout({
         fetchPriority="high"
       />
       <ExploreShell
-        initialData={{ day: 0, weekCounts, runs, clubs }}
+        initialData={snapshot ? { ...snapshot, clubs } : undefined}
         serverDetail={detail}
       />
       {children}

@@ -2,8 +2,16 @@ import { notFound, permanentRedirect } from 'next/navigation'
 import { prisma } from '@/lib/prisma'
 import { LEGACY_VIRTUAL_SLUG_MAP } from '@/lib/utils/legacy-event-slugs'
 import type { PageProps } from '@/lib/types/next'
+import { cachePublicData, PUBLIC_CACHE_TAGS } from '@/lib/public-cache'
 
 export type LegacyEventPageProps = PageProps<{ locale: string; id: string }>
+
+export const revalidate = false
+export const dynamicParams = true
+
+export function generateStaticParams() {
+  return []
+}
 
 /**
  * Legacy /events/[id] is a permanent redirect to the canonical nested URL
@@ -33,12 +41,15 @@ export default async function LegacyEventPage({
   const cuidMatch = id.match(/^(.+):(\d{4}-\d{2}-\d{2})$/)
   if (cuidMatch) {
     const [, recurringId, date] = cuidMatch
-    const re = await prisma.recurringEvent
-      .findUnique({
-        where: { id: recurringId },
-        select: { slug: true, club: { select: { slug: true } } },
-      })
-      .catch(() => null)
+    const re = await cachePublicData(
+      async () =>
+        prisma.recurringEvent.findUnique({
+          where: { id: recurringId },
+          select: { slug: true, club: { select: { slug: true } } },
+        }),
+      ['legacy-schedule', recurringId],
+      { revalidate: false, tags: [PUBLIC_CACHE_TAGS.schedule(recurringId)] }
+    )()
     if (re) {
       permanentRedirect(
         `/${locale}/clubs/${re.club.slug}/events/${re.slug}/${date}`
@@ -47,11 +58,9 @@ export default async function LegacyEventPage({
     notFound()
   }
 
-  const event = await prisma.event.findUnique({
-    where: { id },
-    select: { id: true },
-  })
-  if (event) permanentRedirect(`/${locale}/run/${event.id}`)
+  if (/^c[a-z0-9]{24}$/.test(id)) {
+    permanentRedirect(`/${locale}/run/${id}`)
+  }
 
   notFound()
 }

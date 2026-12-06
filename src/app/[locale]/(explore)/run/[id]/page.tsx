@@ -5,9 +5,15 @@ import { getEventById } from '@/lib/services/events'
 import { eventJsonLd, JsonLd } from '@/components/seo/json-ld'
 import { notFound } from 'next/navigation'
 
-// Next.js requires a literal here; keep in sync with PUBLIC_PAGE_REVALIDATE_SECONDS in public-cache.ts.
-export const revalidate = 86400
+// Stable content is refreshed by its tagged mutation dependencies.
+export const revalidate = false
 export const dynamicParams = true
+
+// Generate new URLs on their first request, then reuse the full route cache.
+// Returning [] keeps runtime fallback enabled for events created after builds.
+export function generateStaticParams() {
+  return []
+}
 
 type Props = { params: Promise<{ locale: string; id: string }> }
 
@@ -15,7 +21,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const { locale, id } = await params
   const t = await getTranslations({ locale, namespace: 'metadata.eventDetail' })
 
-  const event = await getEventById({ data: { id } }).catch(() => null)
+  const event = await getEventById({ data: { id } })
   const title = event?.title ?? null
   const clubName = event?.club?.name ?? null
   const date = id.match(/--(\d{4}-\d{2}-\d{2})$/)?.[1]
@@ -47,7 +53,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
 
 export default async function RunPage({ params }: Props) {
   const { locale, id } = await params
-  const event = await getEventById({ data: { id } }).catch(() => null)
+  const event = await getEventById({ data: { id } })
   if (!event?.club) notFound()
 
   const date = id.match(/--(\d{4}-\d{2}-\d{2})$/)?.[1]
@@ -57,7 +63,7 @@ export default async function RunPage({ params }: Props) {
       ? `/clubs/${event.club.slug}/events/${recurringSlug}/${date}`
       : `/run/${id}`
 
-  return (
+  return event.address?.trim() ? (
     <JsonLd
       data={eventJsonLd({
         locale: locale as Locale,
@@ -74,5 +80,5 @@ export default async function RunPage({ params }: Props) {
         status: event.status,
       })}
     />
-  )
+  ) : null
 }

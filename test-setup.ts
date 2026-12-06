@@ -1,16 +1,11 @@
-import '@testing-library/jest-dom'
+import '@testing-library/jest-dom/vitest'
+import type { TestingLibraryMatchers } from '@testing-library/jest-dom/matchers'
 import React from 'react'
 import { vi } from 'vitest'
 
-// Polyfill Web APIs for jsdom environment
-// Node 18+ has these built-in, but jsdom doesn't expose them
-if (typeof global.Request === 'undefined') {
-  // @ts-expect-error - node:fetch exists in Node 18+ but types not in @types/node yet
-  const nodeFetch = await import('node:fetch')
-  global.Request = nodeFetch.Request as typeof global.Request
-  global.Response = nodeFetch.Response as typeof global.Response
-  global.Headers = nodeFetch.Headers as typeof global.Headers
-  global.fetch = nodeFetch.fetch as typeof global.fetch
+declare module 'vitest' {
+  // eslint-disable-next-line @typescript-eslint/no-empty-object-type -- Vitest reads these matchers through interface merging.
+  interface Matchers<R, T> extends TestingLibraryMatchers<T, R> {}
 }
 
 // Make vi available globally

@@ -24,6 +24,12 @@ describe('explore route database errors', () => {
     vi.spyOn(console, 'error').mockImplementation(() => undefined)
   })
 
+  it('propagates static club failures instead of returning a cacheable response', async () => {
+    const error = new Error('database down')
+    vi.mocked(getClubsForExplore).mockRejectedValue(error)
+    await expect(getClubs()).rejects.toBe(error)
+  })
+
   it.each([
     {
       name: 'runs',
@@ -32,10 +38,27 @@ describe('explore route database errors', () => {
       service: getEventsForDay,
     },
     {
-      name: 'clubs',
-      request: new Request('http://localhost/api/explore/clubs'),
-      handler: getClubs,
-      service: getClubsForExplore,
+      name: 'week counts',
+      request: new Request('http://localhost/api/explore/week-counts'),
+      handler: getWeekCounts,
+      service: getWeekEventCounts,
+    },
+  ])('does not HTTP-cache day-relative $name', async (testCase) => {
+    vi.mocked(testCase.service).mockResolvedValue([])
+
+    const response = await testCase.handler(testCase.request, context)
+
+    expect(response.status).toBe(200)
+    expect(response.headers.get('Cache-Control')).toBe('no-store')
+    await expect(response.json()).resolves.toEqual([])
+  })
+
+  it.each([
+    {
+      name: 'runs',
+      request: new Request('http://localhost/api/explore/runs?day=0'),
+      handler: getRuns,
+      service: getEventsForDay,
     },
     {
       name: 'week counts',

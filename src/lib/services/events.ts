@@ -2,9 +2,7 @@ import { prisma } from '@/lib/prisma'
 import {
   cachePublicData,
   invalidatePublicCache,
-  PUBLIC_API_REVALIDATE_SECONDS,
   PUBLIC_CACHE_TAGS,
-  PUBLIC_PAGE_REVALIDATE_SECONDS,
 } from '@/lib/public-cache'
 import type {
   EventsQuery,
@@ -69,33 +67,30 @@ export type ExploreRun = {
   }
 }
 
-function toExploreRun(
-  event: {
+function toExploreRun(event: {
+  id: string
+  slug?: string | null
+  title: string
+  time: string
+  status: 'SCHEDULED' | 'CANCELLED'
+  latitude: number | null
+  longitude: number | null
+  distance: string | null
+  pace: string | null
+  address: string | null
+  placeName: string | null
+  neighborhood: string | null
+  club: {
     id: string
-    slug?: string | null
-    title: string
-    time: string
-    status: 'SCHEDULED' | 'CANCELLED'
-    latitude: number | null
-    longitude: number | null
-    distance: string | null
-    pace: string | null
-    address: string | null
-    placeName: string | null
-    neighborhood: string | null
-    club: {
-      id: string
-      slug: string
-      name: string
-      type: string | null
-      vibe: string | null
-      beginnerFriendly: boolean
-      paceMin: string | null
-      paceMax: string | null
-    } | null
-  },
-  nowMinutes: number | null
-): ExploreRun | null {
+    slug: string
+    name: string
+    type: string | null
+    vibe: string | null
+    beginnerFriendly: boolean
+    paceMin: string | null
+    paceMax: string | null
+  } | null
+}): ExploreRun | null {
   if (!event.club) return null
   return {
     // The slug is the public handle when there is one; virtual occurrences
@@ -108,7 +103,7 @@ function toExploreRun(
     lng: event.longitude,
     distance: event.distance,
     pace: event.pace,
-    isPast: nowMinutes !== null && isRunTimePast(event.time, nowMinutes),
+    isPast: false,
     address: event.address,
     placeName: event.placeName,
     neighborhood: event.neighborhood,
@@ -127,18 +122,16 @@ const EXPLORE_CLUB_SELECT = {
   paceMax: true,
 } as const
 
-async function getExploreWeekRaw(): Promise<{
+async function getExploreWeekRaw(weekStartIso: string): Promise<{
   runsByDay: ExploreRun[][]
   counts: { day: number; count: number }[]
 }> {
   const days = Array.from({ length: 7 }, (_, day) => ({
     day,
-    ...getTorontoDayBounds(day),
+    ...getTorontoDayBounds(day, new Date(weekStartIso)),
   }))
   const weekStart = days[0].start
   const weekEnd = days[days.length - 1].end
-  const now = new Date()
-  const nowMinutes = getTorontoMinutes(now)
 
   const [concreteEvents, recurringEvents] = await Promise.all([
     prisma.event.findMany({
@@ -174,7 +167,7 @@ async function getExploreWeekRaw(): Promise<{
     }),
   ])
 
-  const runsByDay = days.map(({ day, start, end }) => {
+  const runsByDay = days.map(({ start, end }) => {
     const concreteForDay = concreteEvents.filter(
       (event) => event.date >= start && event.date <= end
     )
@@ -194,7 +187,7 @@ async function getExploreWeekRaw(): Promise<{
     })
     return [...concreteForDay, ...virtualEvents]
       .sort((first, second) => first.time.localeCompare(second.time))
-      .map((event) => toExploreRun(event, day === 0 ? nowMinutes : null))
+      .map(toExploreRun)
       .filter((event): event is ExploreRun => event !== null)
   })
 
@@ -211,18 +204,45 @@ const getCachedExploreWeek = cachePublicData(
   getExploreWeekRaw,
   ['explore-week'],
   {
-    revalidate: PUBLIC_API_REVALIDATE_SECONDS,
-    tags: [PUBLIC_CACHE_TAGS.runs],
+    revalidate: false,
+    tags: [PUBLIC_CACHE_TAGS.explore],
   }
 )
 
+export async function getExploreSnapshot() {
+  const now = new Date()
+  const anchor = getTorontoDayBounds(0, now).start.toISOString()
+  // Only the home slot depends on this catalogue, so an edit now refreshes
+  // its crawlable links without evicting unrelated detail pages.
+  const week = await getCachedExploreWeek(anchor)
+  const nowMinutes = getTorontoMinutes(now)
+  return {
+    anchor,
+    weekCounts: week.counts,
+    runs: (week.runsByDay[0] ?? []).map((run) => ({
+      ...run,
+      isPast: isRunTimePast(run.time, nowMinutes),
+    })),
+  }
+}
+
 export async function getEventsForDay(dayOffset: number) {
-  const week = await getCachedExploreWeek()
-  return week.runsByDay[dayOffset] ?? []
+  const now = new Date()
+  const week = await getCachedExploreWeek(
+    getTorontoDayBounds(0, now).start.toISOString()
+  )
+  const runs = week.runsByDay[dayOffset] ?? []
+  const nowMinutes = getTorontoMinutes(now)
+  return runs.map((run) => ({
+    ...run,
+    isPast: dayOffset === 0 && isRunTimePast(run.time, nowMinutes),
+  }))
 }
 
 export async function getWeekEventCounts() {
-  const week = await getCachedExploreWeek()
+  const week = await getCachedExploreWeek(
+    getTorontoDayBounds(0).start.toISOString()
+  )
   return week.counts
 }
 
@@ -650,7 +670,7 @@ async function getEventByIdRaw(id: string) {
       })
     }
 
-    if (!recurringEvent) {
+    if (!recurringEvent || !recurringEvent.isActive) {
       return null
     }
 
@@ -690,14 +710,20 @@ async function getEventByIdRaw(id: string) {
   })
 }
 
-const getCachedEventById = cachePublicData(
-  getEventByIdRaw,
-  ['event-by-id-v3'],
-  {
-    revalidate: PUBLIC_API_REVALIDATE_SECONDS,
-    tags: [PUBLIC_CACHE_TAGS.runs],
-  }
-)
+function getCachedEventById(id: string) {
+  // A virtual URL contains its schedule's public alias (or legacy id). Edits
+  // expire those aliases explicitly, including cached misses, without a lookup
+  // or a global tag on every detail request.
+  const virtual = id.match(/^(.+)(?:--|:)(\d{4}-\d{2}-\d{2})$/)
+  return cachePublicData(getEventByIdRaw, ['event-by-id-v5', id], {
+    revalidate: false,
+    tags: [
+      virtual
+        ? PUBLIC_CACHE_TAGS.schedule(virtual[1])
+        : PUBLIC_CACHE_TAGS.run(id),
+    ],
+  })(id)
+}
 
 export const getEventById = async ({ data }: PublicPayload<EventId>) => {
   return getCachedEventById(data.id)
@@ -753,7 +779,7 @@ async function getEventByClubAndSlugRaw(
     where: { clubId_slug: { clubId: club.id, slug: eventSlug } },
     include: { club: true },
   })
-  if (!recurringEvent) return null
+  if (!recurringEvent || !recurringEvent.isActive) return null
 
   const dayStart = new Date(`${date}T00:00:00`)
   const dayEnd = new Date(`${date}T23:59:59`)
@@ -779,14 +805,20 @@ async function getEventByClubAndSlugRaw(
   return createVirtualEvent(recurringEvent, new Date(`${date}T12:00:00`))
 }
 
-const getCachedEventByClubAndSlug = cachePublicData(
-  getEventByClubAndSlugRaw,
-  ['event-by-club-and-slug'],
-  {
-    revalidate: PUBLIC_PAGE_REVALIDATE_SECONDS,
-    tags: [PUBLIC_CACHE_TAGS.runs],
-  }
-)
+function getCachedEventByClubAndSlug(
+  clubSlug: string,
+  eventSlug: string,
+  date: string
+) {
+  return cachePublicData(
+    getEventByClubAndSlugRaw,
+    ['event-by-club-and-slug', clubSlug],
+    {
+      revalidate: false,
+      tags: [PUBLIC_CACHE_TAGS.club(clubSlug)],
+    }
+  )(clubSlug, eventSlug, date)
+}
 
 export const getEventByClubAndSlug = async ({
   data,
@@ -795,38 +827,35 @@ export const getEventByClubAndSlug = async ({
   return getCachedEventByClubAndSlug(clubSlug, eventSlug, date)
 }
 
-async function getNextOccurrenceDateRaw(clubSlug: string, eventSlug: string) {
-  const club = await prisma.club.findUnique({
-    where: { slug: clubSlug },
-    select: { id: true },
-  })
-  if (!club) return null
-
-  const recurringEvent = await prisma.recurringEvent.findUnique({
-    where: { clubId_slug: { clubId: club.id, slug: eventSlug } },
+async function getNextOccurrencePatternRaw(
+  clubSlug: string,
+  eventSlug: string
+) {
+  return prisma.recurringEvent.findFirst({
+    where: { club: { slug: clubSlug }, slug: eventSlug, isActive: true },
     select: { schedulePattern: true },
   })
-  if (!recurringEvent) return null
-
-  const now = new Date()
-  const upper = addDays(now, 365)
-  const [next] = expandRRuleDates(recurringEvent.schedulePattern, now, upper)
-  return next ?? null
 }
-
-const getCachedNextOccurrenceDate = cachePublicData(
-  getNextOccurrenceDateRaw,
-  ['next-occurrence-date'],
-  {
-    revalidate: PUBLIC_API_REVALIDATE_SECONDS,
-    tags: [PUBLIC_CACHE_TAGS.runs],
-  }
-)
 
 export const getNextOccurrenceDate = async ({
   data,
 }: PublicPayload<EventByClubAndSlugBare>) => {
-  return getCachedNextOccurrenceDate(data.clubSlug, data.eventSlug)
+  // Only the definition is persistent. A redirect must select its destination
+  // against today's clock even if nobody has edited the recurring schedule.
+  const recurringEvent = await cachePublicData(
+    getNextOccurrencePatternRaw,
+    ['next-occurrence-pattern', data.clubSlug, data.eventSlug],
+    { revalidate: false, tags: [PUBLIC_CACHE_TAGS.club(data.clubSlug)] }
+  )(data.clubSlug, data.eventSlug)
+  if (!recurringEvent) return null
+
+  const now = new Date()
+  const [next] = expandRRuleDates(
+    recurringEvent.schedulePattern,
+    now,
+    addDays(now, 365)
+  )
+  return next ?? null
 }
 
 // Slugs are global, so a title that collides with an existing event picks up a
@@ -846,6 +875,25 @@ async function uniqueEventSlug(title: string): Promise<string> {
   let suffix = 2
   while (taken.has(`${base}-${suffix}`)) suffix += 1
   return `${base}-${suffix}`
+}
+
+function invalidateEventEdit(event: {
+  id: string
+  slug: string | null
+  club: { id: string; slug: string } | null
+}) {
+  invalidatePublicCache(
+    PUBLIC_CACHE_TAGS.explore,
+    PUBLIC_CACHE_TAGS.run(event.id),
+    ...(event.slug ? [PUBLIC_CACHE_TAGS.run(event.slug)] : []),
+    ...(event.club
+      ? [
+          PUBLIC_CACHE_TAGS.club(event.club.slug),
+          PUBLIC_CACHE_TAGS.clubId(event.club.id),
+        ]
+      : []),
+    PUBLIC_CACHE_TAGS.sitemap
+  )
 }
 
 export const createEvent = async ({ data }: AuthPayload<EventCreate>) => {
@@ -877,12 +925,13 @@ export const createEvent = async ({ data }: AuthPayload<EventCreate>) => {
         select: {
           id: true,
           name: true,
+          slug: true,
         },
       },
     },
   })
 
-  invalidatePublicCache(PUBLIC_CACHE_TAGS.runs)
+  invalidateEventEdit(event)
 
   return event
 }
@@ -895,9 +944,10 @@ export const updateEvent = async ({ user, data }: AuthPayload<EventUpdate>) => {
     where: { id },
     select: {
       id: true,
+      slug: true,
       address: true,
       club: {
-        select: { ownerId: true },
+        select: { id: true, ownerId: true, slug: true },
       },
       organization: {
         select: { ownerId: true },
@@ -950,12 +1000,22 @@ export const updateEvent = async ({ user, data }: AuthPayload<EventUpdate>) => {
         select: {
           id: true,
           name: true,
+          slug: true,
         },
       },
     },
   })
 
-  invalidatePublicCache(PUBLIC_CACHE_TAGS.runs)
+  invalidateEventEdit(updatedEvent)
+  if (event.slug && event.slug !== updatedEvent.slug) {
+    invalidatePublicCache(PUBLIC_CACHE_TAGS.run(event.slug))
+  }
+  if (event.club?.slug && event.club.slug !== updatedEvent.club?.slug) {
+    invalidatePublicCache(
+      PUBLIC_CACHE_TAGS.club(event.club.slug),
+      PUBLIC_CACHE_TAGS.clubId(event.club.id)
+    )
+  }
   return updatedEvent
 }
 
@@ -987,8 +1047,9 @@ export const deleteEvent = async ({ user, data }: AuthPayload<EventId>) => {
 
   const deletedEvent = await prisma.event.delete({
     where: { id },
+    include: { club: { select: { id: true, slug: true } } },
   })
 
-  invalidatePublicCache(PUBLIC_CACHE_TAGS.runs)
+  invalidateEventEdit(deletedEvent)
   return deletedEvent
 }

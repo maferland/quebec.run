@@ -1,6 +1,6 @@
 import { ImageResponse } from 'next/og'
 import { getTranslations } from 'next-intl/server'
-import { getClubBySlug } from '@/lib/services/clubs'
+import { getClubImageName } from '@/lib/services/clubs'
 import {
   BrandLockup,
   OgGlow,
@@ -9,9 +9,15 @@ import {
   ogCardStyle,
 } from '@/lib/seo/og-theme'
 
-// Next.js requires a literal here; keep in sync with PUBLIC_PAGE_REVALIDATE_SECONDS in public-cache.ts.
-export const revalidate = 86400
+// Stable content is refreshed by its tagged mutation dependencies.
+export const revalidate = false
 export const dynamicParams = true
+
+// Generate new URLs on their first request, then reuse the full route cache.
+// Returning [] keeps runtime fallback enabled for events created after builds.
+export function generateStaticParams() {
+  return []
+}
 
 type Params = { locale: string; slug: string }
 
@@ -21,12 +27,12 @@ export async function GET(
 ) {
   const { locale, slug } = await params
   const [club, t] = await Promise.all([
-    getClubBySlug({ slug }).catch(() => null),
+    getClubImageName({ slug }),
     getTranslations({ locale, namespace: 'metadata.clubDetail' }),
   ])
 
   // The page 404s for an unknown slug, so the preview must not claim it exists.
-  if (!club) return new Response(null, { status: 404 })
+  if (!club) return new Response('Not found', { status: 404 })
 
   return new ImageResponse(
     <div style={ogCardStyle}>
