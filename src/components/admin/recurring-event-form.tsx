@@ -99,13 +99,15 @@ export function RecurringEventForm({
       const payload = {
         ...data,
         schedulePattern,
-        clubId,
-        timezone: 'America/Toronto',
-        isActive: true,
       }
 
       if (mode === 'create') {
-        await createMutation.mutateAsync(payload)
+        await createMutation.mutateAsync({
+          ...payload,
+          clubId,
+          timezone: 'America/Toronto',
+          isActive: true,
+        })
       } else if (initialData) {
         await updateMutation.mutateAsync({
           ...payload,

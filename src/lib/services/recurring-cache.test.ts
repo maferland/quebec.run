@@ -124,43 +124,39 @@ describe('stable recurring cache inputs', () => {
     )
   })
 
-  it('invalidates both old and new club/schedule aliases on a move while retaining unrelated places', async () => {
+  it('invalidates the edited schedule and its club while retaining unrelated places', async () => {
     await getPlacePage({ clubSlug: 'old-club', placeSlug: pattern.slug })
     await getPlacePage({ clubSlug: 'other-club', placeSlug: pattern.slug })
-    mocks.recurringFindUnique.mockResolvedValue({
+    mocks.recurringUpdate.mockResolvedValue({
       id: pattern.id,
       clubId: 'old-id',
       slug: pattern.slug,
     })
-    mocks.recurringUpdate.mockResolvedValue({
-      id: pattern.id,
-      clubId: 'new-id',
-      slug: 'new-run',
-    })
-    mocks.clubFindMany.mockResolvedValue([
-      { id: 'old-id', slug: 'old-club' },
-      { id: 'new-id', slug: 'new-club' },
-    ])
+    mocks.clubFindMany.mockResolvedValue([{ id: 'old-id', slug: 'old-club' }])
     mocks.eventFindMany.mockResolvedValue([
       { id: 'child-id', slug: 'child-slug' },
     ])
 
-    await updateRecurringEvent(pattern.id, {
+    const edit = {
       title: 'New Run',
-      clubId: 'new-id',
-    })
+      clubId: 'ignored',
+      slug: 'ignored',
+      isActive: true,
+    }
+    await updateRecurringEvent(pattern.id, edit)
+    const { data } = mocks.recurringUpdate.mock.calls[0][0]
+    expect(data.title).toBe(edit.title)
+    for (const field of ['id', 'clubId', 'slug', 'isActive']) {
+      expect(data).not.toHaveProperty(field)
+    }
     const tags = mocks.revalidateTag.mock.calls.map(([tag]) => tag)
     expect(tags).toEqual(
       expect.arrayContaining([
         'public:club:old-club',
-        'public:club:new-club',
         'public:club-id:old-id',
-        'public:club-id:new-id',
         'public:schedule:schedule-a',
         'public:schedule:evening-run',
         'public:schedule:old-club-evening-run',
-        'public:schedule:new-run',
-        'public:schedule:new-club-new-run',
         'public:explore',
         'public:clubs',
         'public:run:child-id',

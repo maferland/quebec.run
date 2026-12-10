@@ -79,7 +79,7 @@ describe('PUT /api/recurring-events/[id]', () => {
     mockGetServerSession.mockReset()
   })
 
-  it('updates recurring event when authenticated', async () => {
+  it('lets only the owning club edit a paused schedule and preserves its public URL', async () => {
     const user = await prisma.user.create({
       data: { email: 'owner@test.com', isStaff: false },
     })
@@ -89,11 +89,20 @@ describe('PUT /api/recurring-events/[id]', () => {
     const recurringEvent = await prisma.recurringEvent.create({
       data: {
         title: 'Old Title',
-        slug: 'old-title',
+        slug: 'stable-place',
+        isActive: false,
+        timezone: 'America/Vancouver',
         address: 'Old Address',
         schedulePattern: 'FREQ=WEEKLY;BYDAY=TU',
         clubId: club.id,
       },
+    })
+
+    const otherOwner = await prisma.user.create({
+      data: { email: 'other@example.test', isStaff: false },
+    })
+    const otherClub = await prisma.club.create({
+      data: { name: 'Other', slug: 'other', ownerId: otherOwner.id },
     })
 
     mockGetServerSession.mockResolvedValue({
@@ -107,12 +116,14 @@ describe('PUT /api/recurring-events/[id]', () => {
         method: 'PUT',
         body: JSON.stringify({
           id: recurringEvent.id,
+          clubId: otherClub.id,
           title: 'Updated Title',
           address: 'Updated Address',
         }),
       }
     )
 
+    const otherRequest = request.clone()
     const response = await PUT(request, {
       params: Promise.resolve({ id: recurringEvent.id }),
     })
@@ -121,6 +132,22 @@ describe('PUT /api/recurring-events/[id]', () => {
     expect(response.status).toBe(200)
     expect(data.title).toBe('Updated Title')
     expect(data.address).toBe('Updated Address')
+    expect(data.clubId).toBe(club.id)
+    expect(data.isActive).toBe(false)
+    expect(data.slug).toBe('stable-place')
+    expect(data.timezone).toBe('America/Vancouver')
+
+    mockGetServerSession.mockResolvedValue({
+      user: { id: otherOwner.id, isStaff: false },
+    })
+    const denied = await PUT(otherRequest, {
+      params: Promise.resolve({ id: recurringEvent.id }),
+    })
+    expect(denied.status).toBe(403)
+    const stored = await prisma.recurringEvent.findUniqueOrThrow({
+      where: { id: recurringEvent.id },
+    })
+    expect(stored.updatedAt.toISOString()).toBe(data.updatedAt)
   })
 
   it('returns 401 when unauthenticated', async () => {

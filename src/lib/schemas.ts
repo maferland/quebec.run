@@ -290,9 +290,11 @@ export const recurringEventCreateSchema = z.object({
 })
 
 export const recurringEventUpdateSchema = recurringEventCreateSchema
+  .omit({ clubId: true, isActive: true, timezone: true })
   .partial()
   .extend({
     id: z.string().min(1, 'ID is required'),
+    timezone: z.string().optional(),
   })
 
 export const recurringEventIdSchema = z.object({

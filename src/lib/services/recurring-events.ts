@@ -1,4 +1,5 @@
 import { prisma } from '@/lib/prisma'
+import type { RecurringEventUpdateInput } from '@/lib/schemas'
 import { RRule } from 'rrule'
 import { addDays, min, format } from 'date-fns'
 import type { RecurringEvent, Club, Prisma } from '@client'
@@ -420,25 +421,24 @@ export async function createRecurringEvent(
  */
 export async function updateRecurringEvent(
   id: string,
-  data: Partial<Prisma.RecurringEventUncheckedUpdateInput>
+  data: Omit<RecurringEventUpdateInput, 'id'>
 ) {
-  const previous = await prisma.recurringEvent.findUnique({
-    where: { id },
-    select: { id: true, clubId: true, slug: true },
-  })
-  const updateData = { ...data }
-  if (typeof data.title === 'string') {
-    updateData.slug = createSlug(data.title)
-  }
   const recurringEvent = await prisma.recurringEvent.update({
     where: { id },
-    data: updateData,
+    data: {
+      title: data.title,
+      description: data.description,
+      address: data.address,
+      placeName: data.placeName,
+      distance: data.distance,
+      pace: data.pace,
+      schedulePattern: data.schedulePattern,
+      timezone: data.timezone,
+      generateUntil: data.generateUntil,
+    },
   })
 
-  await invalidateRecurringCache(
-    ...(previous ? [previous] : []),
-    recurringEvent
-  )
+  await invalidateRecurringCache(recurringEvent)
   return recurringEvent
 }
 
