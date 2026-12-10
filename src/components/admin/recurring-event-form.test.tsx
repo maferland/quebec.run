@@ -3,6 +3,7 @@ import { render, screen, waitFor } from '@/lib/test-utils'
 import userEvent from '@testing-library/user-event'
 import { RecurringEventForm } from './recurring-event-form'
 
+const mockEdit = vi.fn()
 const mockMutateAsync = vi.fn()
 
 vi.mock('@/lib/hooks/use-recurring-events', () => ({
@@ -11,7 +12,7 @@ vi.mock('@/lib/hooks/use-recurring-events', () => ({
     isPending: false,
   }),
   useUpdateRecurringEvent: () => ({
-    mutateAsync: vi.fn(),
+    mutateAsync: mockEdit,
     isPending: false,
   }),
 }))
@@ -125,5 +126,50 @@ describe('RecurringEventForm', () => {
 
     // Should call onSuccess
     expect(onSuccess).toHaveBeenCalled()
+  })
+  it('submits only editor fields when renaming a paused schedule', async () => {
+    const user = userEvent.setup()
+    const schedule = {
+      id: 'schedule-a',
+      clubId: 'club-a',
+      title: 'First title',
+      slug: 'stable-place',
+      schedulePattern: 'FREQ=WEEKLY;BYDAY=TU',
+      timezone: 'America/Vancouver',
+      isActive: false,
+      address: null,
+      description: null,
+      placeName: null,
+      distance: null,
+      pace: null,
+      pacePolicy: null,
+      latitude: null,
+      longitude: null,
+      neighborhood: null,
+      generateUntil: null,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    }
+    render(
+      <RecurringEventForm
+        mode="edit"
+        clubId={schedule.clubId}
+        initialData={schedule}
+      />
+    )
+    await user.clear(screen.getByLabelText(/title/i))
+    await user.type(screen.getByLabelText(/title/i), 'New title')
+    await user.click(screen.getByRole('button', { name: 'Update' }))
+    await waitFor(() => expect(mockEdit).toHaveBeenCalledOnce())
+    expect(mockEdit.mock.calls[0][0]).toEqual({
+      id: schedule.id,
+      title: 'New title',
+      schedulePattern: expect.stringContaining('BYDAY=TU'),
+      description: '',
+      address: '',
+      placeName: '',
+      distance: '',
+      pace: '',
+    })
   })
 })
