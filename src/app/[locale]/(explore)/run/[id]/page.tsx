@@ -24,17 +24,12 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const event = await getEventById({ data: { id } })
   const title = event?.title ?? null
   const clubName = event?.club?.name ?? null
-  const date = id.match(/--(\d{4}-\d{2}-\d{2})$/)?.[1]
-  const recurringSlug =
-    event && 'recurringSlug' in event ? event.recurringSlug : null
-  const canonicalPath =
-    date && recurringSlug && event?.club?.slug
-      ? `/clubs/${event.club.slug}/events/${recurringSlug}/${date}`
-      : `/run/${id}`
+  const runId =
+    event && 'slug' in event ? (event.slug ?? event.id) : (event?.id ?? id)
 
   return buildPageMetadata({
     locale: locale as Locale,
-    path: canonicalPath,
+    path: `/run/${runId}`,
     title:
       title && clubName
         ? t('title', { eventTitle: title, clubName })
@@ -45,7 +40,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
         : '',
     ogImage:
       title && clubName
-        ? `${SITE_URL}/${locale}/run/${id}/opengraph-image`
+        ? `${SITE_URL}/${locale}/run/${runId}/opengraph-image`
         : undefined,
     noIndex: !title,
   })
@@ -56,18 +51,13 @@ export default async function RunPage({ params }: Props) {
   const event = await getEventById({ data: { id } })
   if (!event?.club) notFound()
 
-  const date = id.match(/--(\d{4}-\d{2}-\d{2})$/)?.[1]
-  const recurringSlug = 'recurringSlug' in event ? event.recurringSlug : null
-  const path =
-    date && recurringSlug
-      ? `/clubs/${event.club.slug}/events/${recurringSlug}/${date}`
-      : `/run/${id}`
+  const runId = 'slug' in event ? (event.slug ?? event.id) : event.id
 
   return event.address?.trim() ? (
     <JsonLd
       data={eventJsonLd({
         locale: locale as Locale,
-        url: `${SITE_URL}/${locale}${path}`,
+        url: `${SITE_URL}/${locale}/run/${runId}`,
         title: event.title,
         description: event.description,
         startDate: event.date,

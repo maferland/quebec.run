@@ -45,6 +45,7 @@ it('redirects a past date to the place page without looking up the event', async
 it('looks up a future event before redirecting to its run page', async () => {
   vi.mocked(getEventByClubAndSlug).mockResolvedValue({
     id: 'cmg1234567890123456789012',
+    slug: 'montcalm-morning-run',
   } as Awaited<ReturnType<typeof getEventByClubAndSlug>>)
 
   await expect(
@@ -61,7 +62,5 @@ it('looks up a future event before redirecting to its run page', async () => {
   expect(getEventByClubAndSlug).toHaveBeenCalledWith({
     data: { clubSlug: '6am-club', eventSlug: 'montcalm', date: '2026-12-07' },
   })
-  expect(permanentRedirect).toHaveBeenCalledWith(
-    '/fr/run/cmg1234567890123456789012'
-  )
+  expect(permanentRedirect).toHaveBeenCalledWith('/fr/run/montcalm-morning-run')
 })

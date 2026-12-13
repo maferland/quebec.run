@@ -19,8 +19,7 @@ type Props = {
   params: Promise<{ locale: string; slug: string; place: string; date: string }>
 }
 
-// A dated club/place URL never renders on its own: it only ever hands off to
-// the place page (past) or the run's own SSR'd panel (future).
+// Keep this redirect outside Explore so it never loads the shared catalogue.
 export default async function EventDateRedirect({ params }: Props) {
   const { locale, slug, place: placeSlug, date } = await params
 
@@ -33,5 +32,6 @@ export default async function EventDateRedirect({ params }: Props) {
   })
   if (!event) notFound()
 
-  permanentRedirect(`/${locale}/run/${event.id}`)
+  const runId = 'slug' in event ? (event.slug ?? event.id) : event.id
+  permanentRedirect(`/${locale}/run/${runId}`)
 }
