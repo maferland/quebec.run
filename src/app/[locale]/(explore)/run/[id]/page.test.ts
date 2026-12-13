@@ -12,7 +12,7 @@ vi.mock('next-intl/server', () => ({
   ),
 }))
 
-it('uses canonical event resolution for virtual run metadata', async () => {
+it('points virtual run metadata at the resolved run instead of its dated redirect', async () => {
   vi.mocked(getEventById).mockResolvedValue({
     id: 'club-slug-run-slug--2026-03-08',
     title: 'Sunday Run',
@@ -32,7 +32,7 @@ it('uses canonical event resolution for virtual run metadata', async () => {
   })
   expect(metadata.title).toBe('title: Sunday Run | Test Club')
   expect(metadata.alternates?.canonical).toBe(
-    'https://www.quebec.run/en/clubs/club-slug/events/run-slug/2026-03-08'
+    'https://www.quebec.run/en/run/club-slug-run-slug--2026-03-08'
   )
   expect(metadata.robots).toBeUndefined()
 })
@@ -50,9 +50,10 @@ it('keeps a missing run out of search results', async () => {
   expect(metadata.robots).toEqual({ index: false, follow: false })
 })
 
-it('uses the run URL for a concrete event', async () => {
+it('uses the public slug for a concrete event requested by id', async () => {
   vi.mocked(getEventById).mockResolvedValue({
     id: 'event-id',
+    slug: 'sunday-run',
     title: 'Sunday Run',
     club: { name: 'Test Club', slug: 'club-slug' },
   } as Awaited<ReturnType<typeof getEventById>>)
@@ -62,7 +63,7 @@ it('uses the run URL for a concrete event', async () => {
   })
 
   expect(metadata.alternates?.canonical).toBe(
-    'https://www.quebec.run/en/run/event-id'
+    'https://www.quebec.run/en/run/sunday-run'
   )
   expect(metadata.robots).toBeUndefined()
 })
